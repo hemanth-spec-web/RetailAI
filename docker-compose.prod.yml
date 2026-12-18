@@ -1,0 +1,90 @@
+version: '3.8'
+
+services:
+  # ----------------------------------------------------
+  # PostgreSQL Database Service
+  # ----------------------------------------------------
+  db:
+    image: postgres:16-alpine
+    container_name: retail_ai_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: retail_ai_db
+      POSTGRES_USER: retail_user
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-retail_secure_pass_2026}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U retail_user -d retail_ai_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - retail_network
+
+  # ----------------------------------------------------
+  # Retail AI FastAPI Backend Service
+  # ----------------------------------------------------
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: retail_ai_backend
+    restart: unless-stopped
+    environment:
+      - ENVIRONMENT=production
+      - PROJECT_NAME=Retail AI
+      - SECRET_KEY=${SECRET_KEY}
+      - RTSP_ENCRYPTION_KEY=${RTSP_ENCRYPTION_KEY}
+      - DATABASE_URL=postgresql+asyncpg://retail_user:${DB_PASSWORD:-retail_secure_pass_2026}@db:5432/retail_ai_db
+      - DEMO_MODE=False
+      - CV_ENABLED=True
+      - CV_DEVICE=${CV_DEVICE:-cpu}
+      - CV_MODEL=yolov8n.pt
+      - MAX_CONCURRENT_CAMERAS=8
+      - LOG_LEVEL=INFO
+      - RATE_LIMIT_ENABLED=True
+      - BACKEND_CORS_ORIGINS=${BACKEND_CORS_ORIGINS:-http://localhost,http://localhost:80}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+    volumes:
+      - backend_models:/app/models
+      - backend_data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health/live"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks:
+      - retail_network
+
+  # ----------------------------------------------------
+  # Retail AI Frontend & Reverse Proxy
+  # ----------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: retail_ai_frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - retail_network
+
+volumes:
+  postgres_data:
+    driver: local
+  backend_models:
+    driver: local
+  backend_data:
+    driver: local
+
+networks:
+  retail_network:
+    driver: bridge
